@@ -84,9 +84,13 @@ const put=(t,o)=>save(items.concat(Object.assign({id:uid(),t},o)));
 const upd=i=>save(items.filter(x=>x.id!==i.id).concat(i));
 const apunte=(tipo,n,cat,nota)=>put('mov',{tipo,n,cat,nota,fecha:hoy()});
 
+const FREQ={'Una sola vez':0,'Cada semana':-7,'Cada 2 semanas':-14,'Cada mes':1,'Cada 3 meses':3,'Cada 6 meses':6,'Cada año':12};
+const sig=(x)=>{const p=FREQ[x.freq],d=new Date(x.fecha+'T12:00:00');if(p<0)d.setDate(d.getDate()-p);else{const dia=x.dia||d.getDate();d.setDate(1);d.setMonth(d.getMonth()+p);d.setDate(Math.min(dia,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()))}return d.toISOString().slice(0,10)};
+const cuotaDe=x=>Math.min(x.cuota||x.n-x.pagado,x.n-x.pagado);
+const plan=x=>[['freq','Cada cuánto se paga','sel',x.freq||'Una sola vez',Object.keys(FREQ)],['cuota','Cuota de cada pago (€, opcional)','num',x.cuota||''],['fecha','Próximo pago (opcional)','date',x.fecha||'']];
 const forms={
  mov:()=>ask('Nuevo apunte',[['tipo','Tipo','sel','Gasto',['Gasto','Ingreso']],['n','Cantidad (€)','num'],['cat','Categoría','sel','Comida',CATS],['nota','Nota','text'],['fecha','Fecha','date',hoy()]],o=>put('mov',o)),
- deu:()=>ask('Nueva deuda',[['dir','Sentido','sel','Debo',['Debo','Me deben']],['quien','Persona o entidad','text'],['n','Cantidad (€)','num'],['fecha','Fecha límite (opcional)','date'],['nota','Nota','text']],o=>put('deu',Object.assign(o,{pagado:0}))),
+ deu:()=>ask('Nueva deuda',[['dir','Sentido','sel','Debo',['Debo','Me deben']],['quien','Persona o entidad','text'],['n','Cantidad (€)','num'],...plan({}),['nota','Nota','text']],o=>put('deu',Object.assign(o,{pagado:0,dia:+o.fecha.slice(8)}))),
  met:()=>ask('Nueva meta',[['nombre','Para qué','text'],['n','Objetivo (€)','num'],['ya','Ya ahorrado (€)','num',0]],o=>put('met',o)),
  fij:()=>ask('Nuevo gasto fijo',[['nombre','Nombre','text'],['n','Cantidad (€)','num'],['dia','Día del mes (1-31)','num',1],['cat','Categoría','sel','Casa',CATS]],o=>put('fij',Object.assign(o,{dia:Math.min(31,Math.max(1,Math.round(o.dia)))})))
 };
@@ -102,7 +106,7 @@ const views={
   const saldo=+c.inicial+sum(mv,m=>m.tipo==='Ingreso'?m.n:-m.n);
   const pend=d=>sum(of('deu').filter(x=>x.dir===d),x=>x.n-x.pagado);
   const en7=new Date(Date.now()+7*864e5).toISOString().slice(0,10);
-  const av=of('deu').filter(d=>d.fecha&&d.fecha<=en7&&d.n>d.pagado).map(d=>`${d.dir==='Debo'?'Pagar a':'Cobrar de'} ${esc(d.quien)}: ${eur(d.n-d.pagado)} (${d.fecha<hoy()?'vencida':d.fecha})`)
+  const av=of('deu').filter(d=>d.fecha&&d.fecha<=en7&&d.n>d.pagado).map(d=>`${d.dir==='Debo'?'Pagar a':'Cobrar de'} ${esc(d.quien)}: ${eur(cuotaDe(d))} (${d.fecha<hoy()?'vencida':d.fecha})`)
    .concat(of('fij').filter(f=>f.ultimo!==mes&&diaFijo(f)-+hoy().slice(8)<=7).map(f=>`${esc(f.nombre)}: ${eur(f.n)}, día ${diaFijo(f)}`));
   const cats={};gm.forEach(m=>cats[m.cat]=(cats[m.cat]||0)+m.n);
   const g=sum(gm);
@@ -114,7 +118,7 @@ const views={
  mov(){
   const l=of('mov').filter(m=>!filtro||m.cat===filtro).sort((a,b)=>b.fecha.localeCompare(a.fecha));
   return `<h2>Apuntes</h2><select id="f"><option value="">Todas las categorías</option>${CATS.map(c=>`<option ${c===filtro?'selected':''}>${c}</option>`).join('')}</select>`+(l.map(m=>row((IC[m.cat]||'')+' '+esc(m.cat),esc(m.fecha+(m.nota?', '+m.nota:'')),`<span class="${m.tipo==='Gasto'?'bad':'good'}">${m.tipo==='Gasto'?'-':'+'}${eur(m.n)}</span>`,del(m.id))).join('')||'<p class="mut">Pulsa «+ Apuntar» para añadir el primero.</p>')},
- deu(){return ['Debo','Me deben'].map(d=>`<h2>${d}</h2>`+(of('deu').filter(x=>x.dir===d).map(x=>row(esc(x.quien),esc([x.fecha,x.nota].filter(Boolean).join(', '))+bar(x.pagado,x.n),x.n>x.pagado?eur(x.n-x.pagado):'Saldada',(x.n>x.pagado?`<button class="sm" data-a="abono" data-id="${x.id}">Abonar</button>`:'')+del(x.id))).join('')||'<p class="mut">Nada por aquí.</p>')).join('')},
+ deu(){return ['Debo','Me deben'].map(d=>`<h2>${d}</h2>`+(of('deu').filter(x=>x.dir===d).map(x=>row(esc(x.quien),esc([FREQ[x.freq]?x.freq+(x.cuota?': '+eur(x.cuota):''):'Una sola vez',x.fecha&&x.n>x.pagado?'próximo '+x.fecha:'',x.nota].filter(Boolean).join(', '))+bar(x.pagado,x.n),x.n>x.pagado?eur(x.n-x.pagado):'Saldada',(x.n>x.pagado?`<button class="sm" data-a="abono" data-id="${x.id}">Abonar</button><button class="sm" data-a="plan" data-id="${x.id}">Editar plazos</button>`:'')+del(x.id))).join('')||'<p class="mut">Nada por aquí.</p>')).join('')},
  met(){return '<h2>Metas de ahorro</h2>'+(of('met').map(m=>`<p><b>${esc(m.nombre)}</b><br>${eur(m.ya)} de ${eur(m.n)}${bar(Math.min(m.ya,m.n),m.n)}<button class="sm" data-a="ahorro" data-id="${m.id}">Añadir ahorro</button>${del(m.id)}</p>`).join('')||'<p class="mut">Crea tu primera meta con «+ Apuntar».</p>')},
  fij(){const mes=hoy().slice(0,7);return `<h2>Gastos fijos</h2><p class="mut">Total al mes: ${eur(sum(of('fij')))}</p>`+of('fij').sort((a,b)=>a.dia-b.dia).map(f=>row(esc(f.nombre),'Día '+f.dia,eur(f.n),(f.ultimo===mes?'<span class="good">Pagado</span>':`<button class="sm" data-a="pagar" data-id="${f.id}">Marcar pagado</button>`)+del(f.id))).join('')}
 };
@@ -133,7 +137,8 @@ document.addEventListener('click',e=>{
     save(items.filter(i=>i.id!==b.dataset.del));return}
   const a=b.dataset.a,x=items.find(i=>i.id===b.dataset.id);
   if(a==='cfg'){const c=cfg();ask('Ajustes',[['inicial','Saldo inicial (€)','num',c.inicial],['limite','Límite mensual (€, 0 = sin límite)','num',c.limite]],o=>upd(Object.assign({},c,o)))}
-  if(a==='abono')ask('Abonar',[['n','Cantidad (€)','num',x.n-x.pagado]],o=>{const n=Math.min(o.n,x.n-x.pagado);upd(Object.assign({},x,{pagado:x.pagado+n}));apunte(x.dir==='Debo'?'Gasto':'Ingreso',n,'Deudas',x.quien)});
+  if(a==='plan')ask('Plazos',plan(x),o=>upd(Object.assign({},x,o,{dia:+o.fecha.slice(8)})));
+  if(a==='abono')ask('Abonar',[['n','Cantidad (€)','num',cuotaDe(x)]],o=>{const n=Math.min(o.n,x.n-x.pagado),y=Object.assign({},x,{pagado:x.pagado+n});if(FREQ[x.freq]&&x.fecha&&n>=cuotaDe(x))y.fecha=sig(x);upd(y);apunte(x.dir==='Debo'?'Gasto':'Ingreso',n,'Deudas',x.quien)});
   if(a==='ahorro')ask('Añadir ahorro',[['n','Cantidad (€)','num']],o=>upd(Object.assign({},x,{ya:x.ya+o.n})));
   if(a==='pagar'){upd(Object.assign({},x,{ultimo:hoy().slice(0,7)}));apunte('Gasto',x.n,x.cat,x.nombre)}
 });
